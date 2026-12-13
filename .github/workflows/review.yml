@@ -58,6 +58,10 @@ on:
         description: Review cross-repository PRs. Unsafe on self-hosted runners.
         type: boolean
         default: false
+      claude_code_path:
+        description: Absolute path to a pre-installed `claude` binary on the runner. Empty means claude-code-action installs Claude Code.
+        type: string
+        default: ''
     secrets:
       claude_code_oauth_token:
         description: Claude Code subscription token.
@@ -171,6 +175,7 @@ jobs:
           allowed_bots: ${{ inputs.allowed_bots }}
           allow_forks: ${{ inputs.allow_forks }}
           idle_timeout_minutes: ${{ inputs.idle_timeout_minutes }}
+          claude_code_path: ${{ inputs.claude_code_path }}
 
   rescore:
     name: Cura re-score

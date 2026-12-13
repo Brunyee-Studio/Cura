@@ -82,6 +82,12 @@ inputs:
     description: Stop a Claude Code session that writes nothing to its transcripts for this many minutes, so the review fails fast.
     required: false
     default: '10'
+  claude_code_path:
+    description: >-
+      Absolute path to a pre-installed `claude` binary, e.g. on a self-hosted runner. Both Claude steps use it and
+      nothing is installed; the review fails if it is not there. Empty: claude-code-action installs Claude Code.
+    required: false
+    default: ''
 
   mode:
     description: >-
@@ -243,6 +249,32 @@ runs:
         node "$GITHUB_ACTION_PATH/src/cli.ts" watch < /dev/null > "$CURA_CTX/watchdog.log" 2>&1 &
         echo "$!" > "$CURA_CTX/watchdog.pid"
 
+    # A pre-installed binary skips claude-code-action's download, which takes
+    # minutes on a slow self-hosted network. It must be named `claude`: the
+    # watchdog finds the session's process by that name.
+    - name: Resolve Claude Code
+      id: claude_code
+      if: steps.context.outputs.skip_agent == 'false'
+      shell: bash
+      env:
+        CLAUDE_CODE_PATH: ${{ inputs.claude_code_path }}
+      run: |
+        if [[ -z "$CLAUDE_CODE_PATH" ]]; then
+          echo "No claude_code_path given: claude-code-action installs Claude Code."
+          exit 0
+        fi
+        fail() {
+          echo "::error::claude_code_path $1"
+          exit 1
+        }
+        [[ "$CLAUDE_CODE_PATH" != *[[:cntrl:]]* ]] || fail "contains control characters."
+        [[ "$CLAUDE_CODE_PATH" == /* ]] || fail "must be an absolute path: $CLAUDE_CODE_PATH"
+        [[ -f "$CLAUDE_CODE_PATH" && -x "$CLAUDE_CODE_PATH" ]] || fail "names no executable file: $CLAUDE_CODE_PATH"
+        [[ "$(basename "$CLAUDE_CODE_PATH")" == claude ]] || fail "must name a file named \`claude\`, so the watchdog can find its process: $CLAUDE_CODE_PATH"
+        version="$("$CLAUDE_CODE_PATH" --version 2>&1)" || fail "\`--version\` failed: $CLAUDE_CODE_PATH"
+        echo "Using pre-installed Claude Code $version at $CLAUDE_CODE_PATH"
+        echo "path=$CLAUDE_CODE_PATH" >> "$GITHUB_OUTPUT"
+
     # Claude Code's built-in /code-review skill over the diff the lead reviews.
     # It reads untrusted PR content too, so it gets read-only git and file tools
     # and no GitHub tools (see src/agents.ts); its findings reach the lead as
@@ -258,6 +290,7 @@ runs:
         prompt: ${{ steps.prompt.outputs.code_review_prompt }}
         claude_args: ${{ steps.prompt.outputs.code_review_args }}
         allowed_bots: ${{ inputs.allowed_bots }}
+        path_to_claude_code_executable: ${{ steps.claude_code.outputs.path }}
 
     # Saved before the review runs, which writes its own execution file. It
     # outputs the lead prompt with the findings appended, so the lead cannot
@@ -271,6 +304,21 @@ runs:
         CURA_CODE_REVIEW_EXECUTION_FILE: ${{ steps.code_review.outputs.execution_file }}
       run: |
         node "$GITHUB_ACTION_PATH/src/cli.ts" code-review
+
+    # claude-code-action downloads Claude Code again on every call. A successful
+    # /code-review step installed its pinned version in this job, so the review
+    # reuses it; otherwise the review installs its own, so a binary left in HOME
+    # by an earlier job on a self-hosted runner is never used.
+    - name: Reuse Claude Code
+      id: claude_code_reuse
+      if: steps.code_review.outcome == 'success' && steps.claude_code.outputs.path == ''
+      shell: bash
+      run: |
+        claude="$HOME/.local/bin/claude"
+        if [[ -x "$claude" ]]; then
+          echo "Reusing Claude Code installed by the /code-review step: $claude"
+          echo "path=$claude" >> "$GITHUB_OUTPUT"
+        fi
 
     # The session reads untrusted PR content, so it gets no GitHub tools and
     # Bash is pinned to the exact command forms the prompt uses (see
@@ -288,6 +336,7 @@ runs:
         prompt: ${{ steps.code_review_findings.outputs.prompt || steps.prompt.outputs.prompt }}
         claude_args: ${{ steps.prompt.outputs.claude_args }}
         allowed_bots: ${{ inputs.allowed_bots }}
+        path_to_claude_code_executable: ${{ steps.claude_code.outputs.path || steps.claude_code_reuse.outputs.path }}
 
     # claude-code-action rewrites `origin` to embed its token
     # (`https://x-access-token:<token>@…`) and may add a credential helper or

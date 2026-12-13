@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -132,6 +132,99 @@ describe('action.yml', () => {
 
   test('passes allowed_bots through to claude-code-action', () => {
     expect(step('claude')).toContain('allowed_bots: ${{ inputs.allowed_bots }}');
+  });
+
+  describe('Claude Code binary', () => {
+    /** Runs the claude_code step's script with CLAUDE_CODE_PATH set; returns its exit code, output and GITHUB_OUTPUT. */
+    function resolve(claudeCodePath: string, home: string) {
+      const script = runBlocks(step('claude_code').split('\n'))[0]!.map((l) => l.trim()).join('\n');
+      const outputFile = join(home, 'github-output');
+      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+        env: { PATH: process.env.PATH, CLAUDE_CODE_PATH: claudeCodePath, GITHUB_OUTPUT: outputFile },
+        encoding: 'utf8',
+      });
+      const githubOutput = existsSync(outputFile) ? readFileSync(outputFile, 'utf8') : '';
+      return { code: result.status, out: result.stdout + result.stderr, githubOutput };
+    }
+
+    function fakeClaude(dir: string, name = 'claude', script = 'echo "2.1.284 (Claude Code)"'): string {
+      const bin = join(dir, name);
+      writeFileSync(bin, `#!/bin/sh\n${script}\n`);
+      chmodSync(bin, 0o755);
+      return bin;
+    }
+
+    function withTempDir(fn: (dir: string) => void) {
+      const dir = mkdtempSync(join(tmpdir(), 'cura-claude-'));
+      try {
+        fn(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    test('is resolved before the first Claude step and passed to both', () => {
+      const keys = steps().map((s) => s.key);
+      expect(keys.indexOf('claude_code')).toBeLessThan(keys.indexOf('code_review'));
+      expect(step('claude_code')).toContain("if: steps.context.outputs.skip_agent == 'false'");
+      expect(step('claude_code')).toContain('CLAUDE_CODE_PATH: ${{ inputs.claude_code_path }}');
+      expect(step('code_review')).toContain('path_to_claude_code_executable: ${{ steps.claude_code.outputs.path }}');
+      expect(step('claude')).toContain(
+        'path_to_claude_code_executable: ${{ steps.claude_code.outputs.path || steps.claude_code_reuse.outputs.path }}',
+      );
+      expect(action).toMatch(/^ {2}claude_code_path:\n(?: {4}.*\n)* {4}default: ''$/m);
+    });
+
+    // A successful /code-review step proves claude-code-action installed its pinned version in this job, so a binary
+    // left in HOME by an earlier job on a self-hosted runner is never picked up.
+    test('reuses the install from the /code-review step only after that step succeeded', () => {
+      const keys = steps().map((s) => s.key);
+      const reuse = step('claude_code_reuse');
+      expect(keys.indexOf('claude_code_reuse')).toBeGreaterThan(keys.indexOf('code_review'));
+      expect(keys.indexOf('claude_code_reuse')).toBeLessThan(keys.indexOf('claude'));
+      expect(reuse).toContain("if: steps.code_review.outcome == 'success' && steps.claude_code.outputs.path == ''");
+      expect(reuse).toContain('claude="$HOME/.local/bin/claude"');
+      expect(reuse).toContain('echo "path=$claude" >> "$GITHUB_OUTPUT"');
+    });
+
+    test('with no path, outputs nothing so claude-code-action installs Claude Code', () => {
+      withTempDir((dir) => {
+        const r = resolve('', dir);
+        expect(r.code).toBe(0);
+        expect(r.githubOutput).toBe('');
+      });
+    });
+
+    test('with a working binary, outputs its path and logs its version', () => {
+      withTempDir((dir) => {
+        const bin = fakeClaude(dir);
+        const r = resolve(bin, dir);
+        expect(r.code).toBe(0);
+        expect(r.githubOutput).toBe(`path=${bin}\n`);
+        expect(r.out).toContain('2.1.284 (Claude Code)');
+      });
+    });
+
+    test.each([
+      ['a relative path', () => 'bin/claude', 'must be an absolute path'],
+      ['a missing file', (dir: string) => join(dir, 'claude'), 'no executable file'],
+      ['a file that is not executable', (dir: string) => {
+        const bin = join(dir, 'claude');
+        writeFileSync(bin, '#!/bin/sh\n');
+        return bin;
+      }, 'no executable file'],
+      ['a file not named claude', (dir: string) => fakeClaude(dir, 'claude-2.1.284'), 'named `claude`'],
+      ['a binary whose --version fails', (dir: string) => fakeClaude(dir, 'claude', 'exit 3'), '--version` failed'],
+      ['a path with a newline', (dir: string) => `${fakeClaude(dir)}\nx`, 'control characters'],
+    ])('fails on %s', (_, makePath, message) => {
+      withTempDir((dir) => {
+        const r = resolve(makePath(dir), dir);
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain('::error::');
+        expect(r.out).toContain(message);
+        expect(r.githubOutput).toBe('');
+      });
+    });
   });
 
   // A stalled session logs nothing, so a watchdog stops it on silence instead of the job timeout (src/watchdog.ts).

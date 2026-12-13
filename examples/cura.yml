@@ -42,6 +42,7 @@ jobs:
     #   idle_timeout_minutes: 10
     #   allowed_bots: ''
     #   allow_forks: false
+    #   claude_code_path: ''
     secrets:
       claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
