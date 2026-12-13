@@ -121,6 +121,7 @@ Comment `/cura` on the PR to review it again. You must be an owner, member or co
 | `idle_timeout_minutes` | number | `10` | Stop a Claude Code session that writes nothing to its transcripts for this many minutes, so a stalled review fails fast (see [stalled reviews](#stalled-reviews)) |
 | `allowed_bots` | string | `''` | Comma-separated bot logins allowed to trigger the review |
 | `allow_forks` | boolean | `false` | Review cross-repository PRs (unsafe on self-hosted runners) |
+| `claude_code_path` | string | `''` | Absolute path to a pre-installed `claude` binary on the runner; empty means claude-code-action installs Claude Code (see [installing Claude Code](#installing-claude-code)) |
 
 | Secret | Required | Purpose |
 | --- | --- | --- |
@@ -143,6 +144,16 @@ claude-code-action hides the session's messages from the job log, so a stalled s
 The watchdog looks in the job's own session directory, `~/.claude/projects/<workspace path with each non-alphanumeric character as ->`, where Claude Code keeps the transcripts of a session run in the workspace. Each runner has its own workspace, so another job's review on a shared self-hosted host does not count as activity. Until that directory exists, or if Claude Code names it differently, the watchdog falls back to the whole of `~/.claude/projects`. Then another job's review under the same `HOME` can hide a stall until it finishes. The stop step prints the watchdog's log (the directory watched, each transcript found and the last activity on every poll) in a "Claude Code watchdog" group.
 
 The failed run's publish step then logs what the watchdog saw: the last activity time and Claude Code's last API error, such as a `429` rate limit or a `529` overload. The summary comment says the session went silent. A review that times out or fails for another reason logs the same details. Stopping the process needs Linux's `/proc`; on other runners the watchdog still reports the stall, and the job timeout ends the run.
+
+### Installing Claude Code
+
+By default, claude-code-action downloads Claude Code at the start of the Claude step. With `code_review` on, the review step reuses the copy the `/code-review` step installed, so it is downloaded once per run. It is reused only when the `/code-review` step succeeded, so a copy left in `HOME` by an earlier job is never used.
+
+The download takes seconds on GitHub-hosted runners but can take minutes on a self-hosted runner with a slow connection. To skip it, install Claude Code in the runner image and set `claude_code_path` to the binary, for example `/usr/local/bin/claude`. Then:
+
+- Both Claude steps use that binary and nothing is downloaded.
+- The review fails at once if the path is not absolute, is not an executable file, is not named `claude` (the watchdog finds the process by that name) or `claude --version` fails.
+- The log shows the version used. Keep it in step with the version claude-code-action pins (`2.1.284` in claude-code-action v1.0.236), as an older version may lack features the action uses.
 
 ## Using the composite action directly
 
@@ -203,6 +214,7 @@ To re-score on a submitted review and on close, add a second job that runs the a
 | `bot_login` | no | `github-actions` | Author login whose marked threads Cura owns (set it when `github_token` is not the default token) |
 | `allowed_bots` | no | `''` | Comma-separated bot logins allowed to trigger the review (passed to claude-code-action's `allowed_bots`) |
 | `idle_timeout_minutes` | no | `10` | Stop a Claude Code session that writes nothing to its transcripts for this many minutes, so a stalled review fails fast |
+| `claude_code_path` | no | `''` | Absolute path to a pre-installed `claude` binary; empty means claude-code-action installs Claude Code (see [installing Claude Code](#installing-claude-code)) |
 | `mode` | no | `review` | `review` runs the review; `rescore` only recomputes the existing summary's score and finding links from the open Cura threads (no model, no checkout, no outputs) |
 
 ### Action outputs
