@@ -197,7 +197,7 @@ describe('review.yml', () => {
       'allowed_bots',
       'allow_forks',
     ]);
-    expect(reviewInputs.get('timeout_minutes')).toBe('20');
+    expect(reviewInputs.get('timeout_minutes')).toBe('45');
     expect(reviewInputs.get('idle_timeout_minutes')).toBe('10');
   });
 

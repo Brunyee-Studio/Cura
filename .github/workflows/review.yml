@@ -45,7 +45,7 @@ on:
       timeout_minutes:
         description: Timeout for the review job.
         type: number
-        default: 20
+        default: 45
       idle_timeout_minutes:
         description: Stop a Claude Code session that writes nothing to its transcripts for this many minutes, so the review fails fast.
         type: number
