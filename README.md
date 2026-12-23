@@ -117,7 +117,7 @@ Comment `/cura` on the PR to review it again. You must be an owner, member or co
 | `code_review` | string | `off` | Level of a Claude Code `/code-review` pass whose findings the review verifies (`off`, `low`, `medium` or `high`) |
 | `max_files_per_scope` | number | `12` | Chunk cap: files per review scope |
 | `max_lines_per_scope` | number | `1500` | Chunk cap: changed lines (added + removed) per review scope |
-| `timeout_minutes` | number | `20` | Timeout for the review job |
+| `timeout_minutes` | number | `45` | Timeout for the review job |
 | `idle_timeout_minutes` | number | `10` | Stop a Claude Code session that writes nothing to its transcripts for this many minutes, so a stalled review fails fast (see [stalled reviews](#stalled-reviews)) |
 | `allowed_bots` | string | `''` | Comma-separated bot logins allowed to trigger the review |
 | `allow_forks` | boolean | `false` | Review cross-repository PRs (unsafe on self-hosted runners) |

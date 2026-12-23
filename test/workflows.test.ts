@@ -198,7 +198,7 @@ describe('review.yml', () => {
       'allow_forks',
       'claude_code_path',
     ]);
-    expect(reviewInputs.get('timeout_minutes')).toBe('20');
+    expect(reviewInputs.get('timeout_minutes')).toBe('45');
     expect(reviewInputs.get('idle_timeout_minutes')).toBe('10');
   });
 
